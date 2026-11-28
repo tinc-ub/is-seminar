@@ -6,19 +6,8 @@ import matplotlib.pyplot as plt
 #represent schedule
 # an array of subject, duration
 
-classes = [
-    ("Programming", 2),
-    ("Programming", 3),
-    ("Programming", 2),
-    ("Programming", 2),
-    ("Math", 2),
-    ("Math", 2),
-    ("Algorithms", 2),
-    ("Algorithms", 3),
-    ("OperatingSystems", 2),
-    ("OperatingSystems", 2),
-]
 
+    
 
 
 classrooms = [
