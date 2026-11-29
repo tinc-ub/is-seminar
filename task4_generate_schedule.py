@@ -18,16 +18,12 @@ def get_classes(path):
         classes = json.load(json_file)
     return classes
 
-
 def get_random_name(first, middle, last, middle_name_probability=0.5):
     first_name = random.choice(first)
     m = random.uniform(0, 1)
     middle_name = "_" + random.choice(middle) if (m < middle_name_probability) else ""
     last_name = "_" + random.choice(last)
     return first_name + middle_name + last_name
-
-def get_random_class(classes):
-    return random.choice(classes)
 
 def create_classes_file(out_path, in_path, num_classes=20, num_lectures_range=(1,10), len_lecture_range=(1,5)):
     classes = get_classes(in_path)

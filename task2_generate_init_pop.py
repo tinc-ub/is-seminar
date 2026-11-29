@@ -1,9 +1,11 @@
 import pygad
 import random
+import time
+import numpy as np
 from task1_modules import initialize_schedule, make_fitness, set_gene_space, visualize
 from task4_load_schedule import load
 
-# We start with a random classrom, then we greedily go in order of classes and find the first slot we can assign the class to.
+# We start with a random classrom, then we greedily go in order of shuffled classes and find the first slot we can assign the class to.
 # If we can't assign the class to the current classroom, we move on.
 # We assign a random first teacher that fits.
 # If we 'filler' every classroom we simple go on and treet each classroom as empty
@@ -19,7 +21,7 @@ def generate_initial_population(sol_per_pop, classes, classrooms, teachers):
 
         random.shuffle(shuffled_classes)
         for idx, (subject, duration) in shuffled_classes:
-            while open_until_time - cur_time + 1 < duration: # We assume there is a room that can fit the class duration.
+            while open_until_time - cur_time < duration: # We assume there is a room that can fit the class duration.
                 classroom = (classroom + 1) % len(classrooms) # We loop classrooms and "clear" the classrooms
                 cur_time = classrooms[classroom][1]
                 open_until_time = classrooms[classroom][2]
@@ -35,18 +37,30 @@ def generate_initial_population(sol_per_pop, classes, classrooms, teachers):
         population.append(gene)
     return population
 
+def get_visualize_on_fitness(classes, classrooms, teachers, k=10):
+    idx_of_visualization = 0
+    def visualize_on_fitness(ga_instance, fitness):
+        nonlocal idx_of_visualization
+        if idx_of_visualization % k == 0:
+            solution, solution_fitness, solution_idx = ga_instance.best_solution()
+            visualize(solution, classes, classrooms, teachers, f"Visualizing mid training {idx_of_visualization/k}, Fitness: {solution_fitness}")
+        idx_of_visualization += 1
+    return visualize_on_fitness
+
 if __name__ == "__main__":
-    classes, classrooms, teachers, likes, dislikes = load("data/realistic")
+    classes, classrooms, teachers, likes, dislikes = load("data/given")
     gene_space = set_gene_space(classes, classrooms, teachers)
 
     sol_per_pop = 50
     initial_population = generate_initial_population(sol_per_pop, classes, classrooms, teachers)
     print("The initial population generated using greedy algorithm.")
-    visualize(initial_population[0], classes, classrooms, teachers)
-    visualize(initial_population[1], classes, classrooms, teachers)
-    visualize(initial_population[2], classes, classrooms, teachers)
+    visualize(initial_population[0], classes, classrooms, teachers, "Visualizing initial population 0")
+    visualize(initial_population[1], classes, classrooms, teachers, "Visualizing initial population 1")
+    visualize(initial_population[2], classes, classrooms, teachers, "Visualizing initial population 2")
 
     schedule = make_fitness(classes, classrooms, teachers, likes, dislikes)
+    visulize_fitness = get_visualize_on_fitness(classes, classrooms, teachers)
+
     ga_instance = pygad.GA(fitness_func=schedule,
                         num_generations=100,                        # number of generations
                         num_parents_mating=20,                      # number of parents selected for mutation/crossover
@@ -54,6 +68,7 @@ if __name__ == "__main__":
                         num_genes=len(gene_space),                  # 3 genes per session
                         initial_population=initial_population,
                         gene_space=gene_space,
+                        on_fitness=visulize_fitness,
                         gene_type=int)
     ga_instance.run()
 

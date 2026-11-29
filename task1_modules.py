@@ -242,7 +242,7 @@ def set_gene_space(classes, classrooms, teachers):
 #####################################################
 #AI generated visualisation
 
-def visualize(solution, classes, classrooms, teachers):
+def visualize(solution, classes, classrooms, teachers, title="Best schedule"):
     lectures = []
     for i in range(len(classes)):
         classroom = classrooms[int(solution[i * 3])]
@@ -282,7 +282,7 @@ def visualize(solution, classes, classrooms, teachers):
     ax.set_yticks(range(starthour, endhour+1))
     ax.set_ylabel("Hour")
     ax.set_ylim(starthour, endhour)
-    ax.set_title("Best schedule")
+    ax.set_title(title)
     plt.tight_layout()
     plt.show()
 #################################################################################
