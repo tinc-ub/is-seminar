@@ -156,3 +156,30 @@ Fitness is -penalty, so -1 means exactly one constraint is violated in this solu
 Decoding the chromosome, every session checks out except session 0 (gene [1, 2, 12]): classroom P2, teacher index 2 = Charles, subject = Programming (fixed by position 0 in classes). Charles’s subject list in teachers is ["Math"] only — he’s not qualified for Programming, so that’s the one penalty hit. Everything else (room hours, teacher/room overlaps) is clean.
 
 Since the search space here is small (10 sessions × a handful of valid combos), the GA should be able to reach fitness 0. If it’s getting stuck at -1, try bumping num_generations, sol_per_pop, or mutation_percent_genes a bit, or just rerun — pygad reseeds the population each run.
+-----------------------
+
+do a typo check for reports.ipynb 
+
+Cell	Current	Fix
+0	"genetic algorith"	algorithm
+9	"the small set-baseline dataset"	that dataset doesn't exist; the code uses given
+15	"We run the same algorithm on four datasets"	only three are listed
+15	"constrains"	constraints
+17	"now we draw…"	capital N
+19	"better solution"	better solutions
+20, 33	#First lets reload	# First, let's reload
+21	"constrains", "a elegible teacher", "and does making"	constraints, "an eligible teacher", "thus making"
+24	"crossover and mutation classes", "seperate"	functions, separate
+38	"## Approach 1:" has no title; "This return", "didnt", "paramater", "which caused prioritising…"	e.g. "Approach 1: lexicographic multi-objective (schedule2)"; returns, didn't, parameter; rephrase the last part
+46	"taks", "pygat.GA", "GA algorithm"	task, pygad.GA, "the GA" (the A already means algorithm)
+47, 49, 51, 53, 55, 57, 63, 67	"Lets"	Let's
+49, 51, 53, 55	"writo to"	write to
+53	"randomly creates a classes file"	teachers file
+53	"num_techers", "num_teacher", "the the", "manualy", "teached"	num_teachers, "the", manually, taught
+55	"randomly creates a classroom file"	preferences file
+57	"necessery"	necessary
+59	"each lecture haveing"	having
+62 (comments)	"much less classrooms", "classroom are open", "teah"	fewer classrooms, classrooms are, teach
+75	"escpecially", "paramaeters"	especially, parameters
+76	"A solution where the GA fails"	"A dataset where the GA fails"
+77	"exploid out gene space", "generates valid schedule"	"exploit our gene space", "a valid schedule"
