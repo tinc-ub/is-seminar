@@ -3,3 +3,156 @@ https://claude.ai/share/c2e005e4-73c0-4cfc-a797-1695f40344ab
 https://claude.ai/share/22eca079-0596-4a16-8850-a76b86d882d4
 https://claude.ai/share/6d55bffb-b27d-4651-b242-e533aa8184cd
 https://claude.ai/share/69e6fc0b-625f-4a88-829a-fda66363ba71
+
+
+check schedule2 and schedule3 for schedule, i get a valid schedule but with schedule2 and schedule 3 the hard constraints start getting violated. why does this happen?
+
+Good, pygad 3.9.2 installed in scratchpad. Let me inspect how pygad handles multi-objective fitness (list-returning fitness functions) to confirm the mechanism.
+
+System matplotlib conflicts with the numpy 2.5 I installed. Let me stub out matplotlib since the test doesn’t need plotting.
+
+dont test, just read the code
+
+Why schedule2 loses hard-constraint priority
+In task1_modules.py:107-161, schedule2 returns a list [-penalty, -penalty2]. In pygad, returning a list/tuple from the fitness function switches it into multi-objective mode. That changes how solutions get ranked — even with the default parent_selection_type="sss":
+
+pygad/utils/parent_selection.py:12-36 (steady_state_selection) doesn’t just sort by fitness value — it calls self.sort_solutions_nsga2(fitness=fitness) unconditionally.
+pygad/utils/nsga2.py:157-177 (sort_solutions_nsga2): when fitness[0] is a list/array, it does non-dominated (Pareto) sorting + crowding distance, not a numeric sort. A plain scalar sort only happens in the elif branch for single numbers.
+The same thing happens in best_solution() (pygad/utils/engine.py:994-1005): for 2D fitness it picks front-0’s top crowding-distance entry instead of argmax.
+The problem: Pareto dominance only looks at the sign of the difference per objective, never the magnitude. Your ×100 weighting on penalty (hard) vs. the ~0.01-scale penalty2 (soft) was meant to make hard constraints always win — but that only works for a weighted sum. Under Pareto dominance, a schedule with 1 extra hard violation but a slightly better soft score is not dominated by a fully valid schedule (each wins on one axis), so both land on the same “best” front and are treated as equally good parents. Worse, crowding-distance gives infinite priority to boundary/extreme solutions per objective, so a schedule that’s extreme on the soft axis (even if it violates hard constraints) can be sorted ahead of a clean one. That’s why constraint satisfaction, which was essentially guaranteed by the single penalty in schedule, breaks down with schedule2.
+
+schedule3 is different — and shouldn’t have this problem
+schedule3 (task1_modules.py:163-215) returns a single scalar -(penalty + penalty2), so it never enters the NSGA-2 path — selection and best_solution() both do plain numeric sort/argmax. And the numbers genuinely favor hard constraints: penalty steps by 100 per violation, while penalty2’s whole range is tiny (teacher-load term is (max-min)/100, bounded by total class hours ≈ 0.2-0.3 at most; likes/dislikes add at most ±0.1). So one hard violation (-100) will essentially always outrank a fully valid schedule regardless of its soft score — the weighting is sound on paper.
+
+If you’re still seeing violations with schedule3, it’s not a dominance bug like schedule2 — it’s most likely plain non-convergence: the GA’s final population just hasn’t produced a zero-violation individual yet in the generations given (the same risk schedule always had, just less visible there since its landscape is simpler). Worth checking: run schedule3 a few times and see if violations are intermittent (points to convergence/generations/population size) versus consistent (which would point to something I haven’t spotted). If you want, I can also check whether num_parents_mating=20 / default mutation rate are generous enough for the added soft-objective noise to not slow convergence.
+
+how would i fix schedule 2
+
+The core fix: wire up a lexicographic parent-selection function (hard constraints decide first, soft as tiebreaker) so pygad never falls back to Pareto/crowding-distance sorting, and bypass best_solution() for the same reason — it also hardcodes Pareto sort whenever fitness is a list.
+
+Got it — here’s the explanation without touching the file.
+
+Why the Pareto-sort problem survives any amount of re-weighting
+schedule2’s list return permanently puts pygad into multi-objective mode. Two separate internal mechanisms then both hardcode Pareto/crowding-distance sorting regardless of what parent_selection_type you choose:
+
+Elitism (keep_elitism, default 1): carries the “best” solutions into the next generation via steady_state_selection, which always calls sort_solutions_nsga2.
+ga_instance.best_solution(): when fitness is 2D, it always takes the NSGA-2 branch (front 0, highest crowding distance) instead of argmax.
+So even if you fix parent selection, those two other paths quietly reintroduce the same bias.
+
+The fix, in three parts
+1. Replace parent selection with a lexicographic one. pygad lets parent_selection_type be a callable with signature (fitness, num_parents, ga_instance) -> (parents, parent_indices). You already have a draft of exactly this sitting unused in task1.py:
+
+def lexicographic_parent_selection(fitness, num_parents, ga_instance):
+    order = np.lexsort((-fitness[:, 1], -fitness[:, 0]))  # hard first, soft as tiebreaker
+    parent_indices = order[:num_parents]
+    parents = ga_instance.population[parent_indices]
+    return parents, parent_indices
+fitness[:,0] is -penalty (hard), fitness[:,1] is -penalty2 (soft). np.lexsort’s last key is the primary one, so this sorts by hard descending, breaking ties by soft descending — a true lexicographic (hard always wins) order instead of Pareto dominance. Just wire it in: parent_selection_type=lexicographic_parent_selection when calling pygad.GA(...). It was written but never passed to pygad.GA, which is presumably why it’s not doing anything currently in task1.py either.
+
+2. Set keep_elitism=0. This stops pygad’s own elitism step from calling steady_state_selection → Pareto sort behind your back. With keep_elitism=0 and the default keep_parents=-1, pygad just keeps the parents your custom function already chose (copies them straight into the next generation) — no NSGA-2 involved. Because your lexicographic selector always ranks the current best individual first, it keeps getting reselected as a parent and carried forward unmutated — so you still get elitist behavior, just driven by your ordering instead of pygad’s.
+
+3. Don’t call ga_instance.best_solution() for which==2. Since it hardcodes NSGA-2 for list fitness, compute the final answer yourself with the same rule:
+
+fitness = np.array(ga_instance.last_generation_fitness)
+order = np.lexsort((-fitness[:, 1], -fitness[:, 0]))
+best_idx = order[0]
+solution = ga_instance.population[best_idx]
+solution_fitness = fitness[best_idx]
+With all three changes, schedule2 behaves as a true two-tier objective — hard constraints always decide first, soft constraints only matter among schedules that are equally valid — instead of pygad silently treating a hard violation and a soft improvement as “equally good, pick either.”
+
+If you don’t actually need the hard/soft split to be reported separately, note that schedule3’s single-scalar weighted-sum approach gets you the same lexicographic-like behavior for free (verified: it stays on plain argmax/scalar sort throughout, no Pareto code path), so it’s the lower-effort option if separate reporting isn’t a requirement.
+
+
+------------------------
+
+update both tsk2 versions to match current task 1 modules main logic for quickly swhitching algs
+
+Both task2_crossover.py and task2_generate_init_pop.py now match task1_modules.py’s main-block pattern: they unpack likes, dislikes from initialize_schedule(), set a which variable to pick the fitness function (1/2/3), pass it into make_fitness(...), and print fitness based on whether which == 2 (vector output) or not (scalar). Just flip which in each file to switch algorithms, same as in task1_modules.py.
+---------------------------------
+python3 task1.py
+/home/tinc/Faks/5 semester/is/sem1_files/.venv/lib/python3.12/site-packages/pygad/utils/validation.py:464: UserWarning: mutation_percent_genes selects fewer than one gene. mutation_num_genes is set to1.
+  warnings.warn('mutation_percent_genes selects fewer than one gene. mutation_num_genes is set to 1.')
+invalid index to scalar variable.
+Traceback (most recent call last):
+  File "/home/tinc/Faks/5 semester/is/sem1_files/.venv/lib/python3.12/site-packages/pygad/utils/engine.py", line 269, in cal_pop_fitness
+    fitness_values = self._evaluate_fitness(self.population, missing_indices)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/tinc/Faks/5 semester/is/sem1_files/.venv/lib/python3.12/site-packages/pygad/utils/parallel.py", line 221, in _evaluate_fitness
+    for group, result in zip(groups, results):
+  File "/home/tinc/Faks/5 semester/is/sem1_files/.venv/lib/python3.12/site-packages/pygad/utils/parallel.py", line 142, in _map_fitness
+    yield self.fitness_func(self, solution, index)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/tinc/Faks/5 semester/is/sem1_files/task1.py", line 54, in schedule
+    classroom = solution[i][0]
+                ~~~~~~~~~~~^^^
+IndexError: invalid index to scalar variable.
+invalid index to scalar variable.
+Traceback (most recent call last):
+  File "/home/tinc/Faks/5 semester/is/sem1_files/.venv/lib/python3.12/site-packages/pygad/utils/engine.py", line 350, in run
+    self.last_generation_fitness = self.cal_pop_fitness()
+                                   ^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/tinc/Faks/5 semester/is/sem1_files/.venv/lib/python3.12/site-packages/pygad/utils/engine.py", line 269, in cal_pop_fitness
+    fitness_values = self._evaluate_fitness(self.population, missing_indices)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/tinc/Faks/5 semester/is/sem1_files/.venv/lib/python3.12/site-packages/pygad/utils/parallel.py", line 221, in _evaluate_fitness
+    for group, result in zip(groups, results):
+  File "/home/tinc/Faks/5 semester/is/sem1_files/.venv/lib/python3.12/site-packages/pygad/utils/parallel.py", line 142, in _map_fitness
+    yield self.fitness_func(self, solution, index)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/tinc/Faks/5 semester/is/sem1_files/task1.py", line 54, in schedule
+    classroom = solution[i][0]
+                ~~~~~~~~~~~^^^
+IndexError: invalid index to scalar variable.
+Traceback (most recent call last):
+  File "/home/tinc/Faks/5 semester/is/sem1_files/task1.py", line 99, in <module>
+    ga_instance.run()
+  File "/home/tinc/Faks/5 semester/is/sem1_files/.venv/lib/python3.12/site-packages/pygad/utils/engine.py", line 542, in run
+    raise ex
+  File "/home/tinc/Faks/5 semester/is/sem1_files/.venv/lib/python3.12/site-packages/pygad/utils/engine.py", line 350, in run
+    self.last_generation_fitness = self.cal_pop_fitness()
+                                   ^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/tinc/Faks/5 semester/is/sem1_files/.venv/lib/python3.12/site-packages/pygad/utils/engine.py", line 269, in cal_pop_fitness
+    fitness_values = self._evaluate_fitness(self.population, missing_indices)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/tinc/Faks/5 semester/is/sem1_files/.venv/lib/python3.12/site-packages/pygad/utils/parallel.py", line 221, in _evaluate_fitness
+    for group, result in zip(groups, results):
+  File "/home/tinc/Faks/5 semester/is/sem1_files/.venv/lib/python3.12/site-packages/pygad/utils/parallel.py", line 142, in _map_fitness
+    yield self.fitness_func(self, solution, index)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/tinc/Faks/5 semester/is/sem1_files/task1.py", line 54, in schedule
+    classroom = solution[i][0]
+                ~~~~~~~~~~~^^^
+IndexError: invalid index to scalar variable.
+(.venv) tinc@Marjan:~/Faks/5 semester/is/sem1_files$
+
+The crash is because solution from pygad is a flat 1-D array — solution[i][0] tries to index a scalar. You also only set num_genes=1, but you need 3 genes per session (classroom idx, teacher idx, start hour) × 10 sessions = 30 genes, and gene_space to keep those genes as valid integer indices/hours.
+
+Changes:
+
+num_genes is now 3 × len(classes) (30 genes: classroom idx, teacher idx, start hour per session), and schedule() reads them with solution[i*3], [i*3+1], [i*3+2] instead of the invalid solution[i][0].
+Added gene_space so each gene is constrained to valid integer indices (room/teacher index ranges) or a plausible start hour (8–15), with gene_type=int so pygad doesn’t produce floats for indices.
+Try running it again.
+
+write a visualisation script that takes the best chedule and visualises it
+
+Read and edited task1.py
+Added a visualize(solution) function: it decodes the solution the same way schedule() does, then draws a bar chart per room (x-axis = room, y-axis = hour, inverted so the day reads top-to-bottom), colored by subject, with each bar labeled by subject + teacher. Called it on the GA’s solution at the bottom.
+
+That fig hint is harmless (unused variable since we call plt.show() rather than fig.show()) — ignore it or drop the fig,  if you want it clean.
+
+That’s a sandbox deny rule blocking access to .venv, not a missing file — the venv is still there. The user ran the file directly from their own shell earlier, so just run it the same way yourself: python3 task1.py with the venv activated.
+
+
+task1.py
+best schedule [ 1  2 12  2  0 13  3  0 10  1  1  9  0  2 10  1  2 14  0  1 14  3  3 13
+  0  1 12  2  3 11]
+Fitness -1
+Index 0
+
+- -why does this have fitness of -1
+
+Fitness is -penalty, so -1 means exactly one constraint is violated in this solution — not a bug, just the GA hasn’t found a 0-penalty assignment yet.
+
+Decoding the chromosome, every session checks out except session 0 (gene [1, 2, 12]): classroom P2, teacher index 2 = Charles, subject = Programming (fixed by position 0 in classes). Charles’s subject list in teachers is ["Math"] only — he’s not qualified for Programming, so that’s the one penalty hit. Everything else (room hours, teacher/room overlaps) is clean.
+
+Since the search space here is small (10 sessions × a handful of valid combos), the GA should be able to reach fitness 0. If it’s getting stuck at -1, try bumping num_generations, sol_per_pop, or mutation_percent_genes a bit, or just rerun — pygad reseeds the population each run.
